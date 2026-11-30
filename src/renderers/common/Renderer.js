@@ -2417,6 +2417,27 @@ class Renderer {
 	}
 
 	/**
+	 * Advances the renderer's internal frame state (`NodeFrame` and `info.frame`).
+	 *
+	 * @param {number} [deltaTime] - Optional delta time in seconds.
+	 */
+	advanceFrame( deltaTime ) {
+
+		if ( this._initialized === false ) {
+
+			throw new Error( 'THREE.Renderer: .advanceFrame() called before the backend is initialized. Use "await renderer.init();" before advancing the frame.' );
+
+		}
+
+		if ( this.info.autoReset === true ) this.info.reset();
+
+		this._nodes.nodeFrame.update( deltaTime );
+
+		this.info.frame = this._nodes.nodeFrame.frameId;
+
+	}
+
+	/**
 	 * Can be used to transfer buffer data from a storage buffer attribute
 	 * from the GPU to the CPU in context of compute shaders.
 	 *

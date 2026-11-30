@@ -82,11 +82,7 @@ class Animation {
 
 			}
 
-			if ( this.info.autoReset === true ) this.info.reset();
-
-			this.nodes.nodeFrame.update();
-
-			this.info.frame = this.nodes.nodeFrame.frameId;
+			this.renderer.advanceFrame();
 
 			this.renderer._inspector.begin();
 
