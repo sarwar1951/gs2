@@ -74,17 +74,11 @@ class Animation {
 
 			this._requestId = this._context.requestAnimationFrame( update );
 
-			this.renderer.backend.resolveTimestamps();
+			if ( this.renderer._autoAdvanceFrame === true ) {
 
-			if ( this.renderer._inspector.isRunning ) {
-
-				this.renderer._inspector.finish();
+				this.renderer.advanceFrame();
 
 			}
-
-			this.renderer.advanceFrame();
-
-			this.renderer._inspector.begin();
 
 			if ( this._animationLoop !== null ) {
 

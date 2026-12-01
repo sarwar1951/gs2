@@ -448,6 +448,15 @@ class Renderer {
 		this._animation = null;
 
 		/**
+		 * Whether the internal animation loop advances frames automatically.
+		 *
+		 * @private
+		 * @type {boolean}
+		 * @default true
+		 */
+		this._autoAdvanceFrame = true;
+
+		/**
 		 * A reference to a renderer module for managing shader program bindings.
 		 *
 		 * @private
@@ -1831,7 +1840,7 @@ class Renderer {
 
 		}
 
-		this._animation.start();
+		if ( this._autoAdvanceFrame === true ) this._animation.start();
 
 		this._renderScene( scene, camera );
 
@@ -2398,9 +2407,18 @@ class Renderer {
 
 		if ( this._initialized === false ) await this.init();
 
-		// started before assigning the callback, so it first runs on the next frame
+		if ( callback !== null ) {
 
-		if ( callback !== null ) this._animation.start();
+			// started before assigning the callback, so it first runs on the next frame
+
+			this._animation.start();
+
+		} else if ( this._autoAdvanceFrame === false ) {
+
+			this._animation.stop();
+
+		}
+
 		this._animation.setAnimationLoop( callback );
 
 	}
@@ -2417,7 +2435,31 @@ class Renderer {
 	}
 
 	/**
-	 * Advances the renderer's internal frame state (`NodeFrame` and `info.frame`).
+	 * Whether the internal animation loop advances frames automatically.
+	 *
+	 * @type {boolean}
+	 * @default true
+	 */
+	get autoAdvanceFrame() {
+
+		return this._autoAdvanceFrame;
+
+	}
+
+	set autoAdvanceFrame( value ) {
+
+		this._autoAdvanceFrame = value;
+
+		if ( value === false && this._animation !== null && this._animation.getAnimationLoop() === null ) {
+
+			this._animation.stop();
+
+		}
+
+	}
+
+	/**
+	 * Finishes the current frame and advances the renderer's internal frame state.
 	 *
 	 * @param {number} [deltaTime] - Optional delta time in seconds.
 	 */
@@ -2429,11 +2471,21 @@ class Renderer {
 
 		}
 
+		this.backend.resolveTimestamps();
+
+		if ( this._inspector.isRunning ) {
+
+			this._inspector.finish();
+
+		}
+
 		if ( this.info.autoReset === true ) this.info.reset();
 
 		this._nodes.nodeFrame.update( deltaTime );
 
 		this.info.frame = this._nodes.nodeFrame.frameId;
+
+		this._inspector.begin();
 
 	}
 
@@ -3310,7 +3362,7 @@ class Renderer {
 
 		//
 
-		this._animation.start();
+		if ( this._autoAdvanceFrame === true ) this._animation.start();
 
 		const nodeFrame = this._nodes.nodeFrame;
 

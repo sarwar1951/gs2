@@ -25,7 +25,7 @@ export default QUnit.module( 'Renderers', () => {
 
 			} );
 
-			QUnit.test( 'advanceFrame updates frameId, info.frame and FRAME-updated nodes between renders', async ( assert ) => {
+			QUnit.test( 'autoAdvanceFrame and advanceFrame control frames deterministically', async ( assert ) => {
 
 				const renderer = await getSharedRenderer( 'webgpu' );
 
@@ -57,29 +57,80 @@ export default QUnit.module( 'Renderers', () => {
 				scene.add( mesh );
 
 				const target = new RenderTarget( 4, 4 );
-				renderer.setRenderTarget( target );
+				const events = [];
+				const origResolve = renderer.backend.resolveTimestamps;
+				const origFinish = renderer._inspector.finish;
+				const origBegin = renderer._inspector.begin;
 
-				renderer.render( scene, camera );
-				const countAfterFirst = updateCount;
+				try {
 
-				renderer.render( scene, camera );
-				assert.strictEqual( updateCount, countAfterFirst, 'same frame skips FRAME update' );
+					renderer.autoAdvanceFrame = false;
+					renderer.setRenderTarget( target );
 
-				const frameBefore = renderer.info.frame;
-				const timeBefore = renderer._nodes.nodeFrame.time;
-				renderer.advanceFrame( 1 / 60 );
-				assert.strictEqual( renderer.info.frame, frameBefore + 1, 'info.frame advances' );
-				assert.strictEqual( renderer._nodes.nodeFrame.frameId, frameBefore + 1, 'nodeFrame.frameId matches info.frame' );
-				assert.ok( Math.abs( renderer._nodes.nodeFrame.deltaTime - ( 1 / 60 ) ) < 1e-9, 'deltaTime set from argument' );
-				assert.ok( Math.abs( renderer._nodes.nodeFrame.time - ( timeBefore + 1 / 60 ) ) < 1e-9, 'time advances by deltaTime' );
+					renderer.advanceFrame( 1 / 60 );
+					renderer.render( scene, camera );
+					const countAfterFirst = updateCount;
 
-				renderer.render( scene, camera );
-				assert.strictEqual( updateCount, countAfterFirst + 1, 'FRAME-updated node runs again after advanceFrame()' );
+					renderer.render( scene, camera );
+					assert.strictEqual( updateCount, countAfterFirst, 'same frame skips FRAME update' );
 
-				renderer.setRenderTarget( null );
-				target.dispose();
-				mesh.geometry.dispose();
-				material.dispose();
+					const frameBeforeAwait = renderer.info.frame;
+					const timeBeforeAwait = renderer._nodes.nodeFrame.time;
+
+					await renderer.readRenderTargetPixelsAsync( target, 0, 0, 1, 1 );
+					await new Promise( resolve => requestAnimationFrame( () => requestAnimationFrame( resolve ) ) );
+
+					assert.strictEqual( renderer.info.frame, frameBeforeAwait, 'info.frame stays fixed across awaits and rAF' );
+					assert.strictEqual( renderer._nodes.nodeFrame.time, timeBeforeAwait, 'nodeFrame.time stays fixed across awaits and rAF' );
+
+					renderer.backend.resolveTimestamps = function () {
+
+						events.push( 'resolveTimestamps' );
+						return origResolve.call( this );
+
+					};
+
+					renderer._inspector.finish = function () {
+
+						events.push( `finish:${ renderer.info.render.frameCalls }` );
+						return origFinish.call( this );
+
+					};
+
+					renderer._inspector.begin = function () {
+
+						events.push( `begin:${ renderer.info.render.frameCalls }` );
+						return origBegin.call( this );
+
+					};
+
+					renderer.advanceFrame( 1 / 60 );
+
+					assert.deepEqual(
+						events,
+						[ 'resolveTimestamps', 'finish:2', 'begin:0' ],
+						'advanceFrame resolves timestamps and finishes inspector before resetting info'
+					);
+					assert.strictEqual( renderer.info.frame, frameBeforeAwait + 1, 'info.frame advances' );
+					assert.strictEqual( renderer._nodes.nodeFrame.frameId, frameBeforeAwait + 1, 'nodeFrame.frameId matches info.frame' );
+					assert.ok( Math.abs( renderer._nodes.nodeFrame.deltaTime - ( 1 / 60 ) ) < 1e-9, 'deltaTime set from argument' );
+					assert.ok( Math.abs( renderer._nodes.nodeFrame.time - ( timeBeforeAwait + 1 / 60 ) ) < 1e-9, 'time advances by deltaTime' );
+
+					renderer.render( scene, camera );
+					assert.strictEqual( updateCount, countAfterFirst + 1, 'FRAME-updated node runs again after advanceFrame()' );
+
+				} finally {
+
+					renderer.backend.resolveTimestamps = origResolve;
+					renderer._inspector.finish = origFinish;
+					renderer._inspector.begin = origBegin;
+					renderer.autoAdvanceFrame = true;
+					renderer.setRenderTarget( null );
+					target.dispose();
+					mesh.geometry.dispose();
+					material.dispose();
+
+				}
 
 			} );
 
