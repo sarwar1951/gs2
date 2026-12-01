@@ -1840,7 +1840,15 @@ class Renderer {
 
 		}
 
-		if ( this._autoAdvanceFrame === true ) this._animation.start();
+		if ( this._autoAdvanceFrame === true ) {
+
+			this._animation.start();
+
+		} else if ( this._nodes.nodeFrame.frameId === 0 ) {
+
+			this.advanceFrame( 0 );
+
+		}
 
 		this._renderScene( scene, camera );
 
@@ -3362,7 +3370,15 @@ class Renderer {
 
 		//
 
-		if ( this._autoAdvanceFrame === true ) this._animation.start();
+		if ( this._autoAdvanceFrame === true ) {
+
+			this._animation.start();
+
+		} else if ( this._nodes.nodeFrame.frameId === 0 ) {
+
+			this.advanceFrame( 0 );
+
+		}
 
 		const nodeFrame = this._nodes.nodeFrame;
 

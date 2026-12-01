@@ -133,7 +133,7 @@ class NodeFrame {
 
 			maps = {
 				renderId: 0,
-				frameId: - 1,
+				frameId: 0,
 			};
 
 			referenceMap.set( nodeRef, maps );
