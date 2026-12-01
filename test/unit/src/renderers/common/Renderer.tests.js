@@ -9,14 +9,32 @@ export default QUnit.module( 'Renderers', () => {
 
 		QUnit.module( 'Renderer', () => {
 
-			QUnit.test( 'NodeFrame.update accepts optional deltaTime', ( assert ) => {
+			QUnit.test( 'NodeFrame.update accepts optional deltaTime and updates FRAME nodes at frame 0', ( assert ) => {
 
 				const frame = new NodeFrame();
+
+				let calls = 0;
+				const node = {
+					getUpdateType: () => NodeUpdateType.FRAME,
+					updateReference: () => node,
+					update: () => {
+
+						calls ++;
+
+					}
+				};
+
+				frame.updateNode( node );
+				assert.strictEqual( calls, 1, 'FRAME node runs on frame 0 before first update()' );
+				frame.updateNode( node );
+				assert.strictEqual( calls, 1, 'FRAME node skips duplicate update on frame 0' );
 
 				frame.update( 0.5 );
 				assert.strictEqual( frame.frameId, 1, 'frameId increments' );
 				assert.strictEqual( frame.deltaTime, 0.5, 'deltaTime uses explicit argument' );
 				assert.strictEqual( frame.time, 0.5, 'time accumulates explicit deltaTime' );
+				frame.updateNode( node );
+				assert.strictEqual( calls, 2, 'FRAME node runs again after update()' );
 
 				frame.update( 0.25 );
 				assert.strictEqual( frame.frameId, 2, 'frameId increments again' );
@@ -68,6 +86,8 @@ export default QUnit.module( 'Renderers', () => {
 					renderer.setRenderTarget( target );
 
 					renderer.advanceFrame( 1 / 60 );
+					renderer.autoAdvanceFrame = false;
+					assert.strictEqual( renderer._inspector.isRunning, true, 'redundant autoAdvanceFrame = false keeps manual frame open' );
 					renderer.render( scene, camera );
 					const countAfterFirst = updateCount;
 

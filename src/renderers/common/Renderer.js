@@ -965,7 +965,7 @@ class Renderer {
 			}
 
 			this._nodes = new NodeManager( this, backend );
-			this._animation = new Animation( this, this._nodes, this.info );
+			this._animation = new Animation( this );
 			this._attributes = new Attributes( backend, this.info );
 			this._background = new Background( this, this._nodes );
 			this._geometries = new Geometries( backend, this._attributes, this.info );

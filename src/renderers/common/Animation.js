@@ -10,10 +10,8 @@ class Animation {
 	 * Constructs a new animation loop management component.
 	 *
 	 * @param {Renderer} renderer - A reference to the main renderer.
-	 * @param {NodeManager} nodes - Renderer component for managing nodes related logic.
-	 * @param {Info} info - Renderer component for managing metrics and monitoring data.
 	 */
-	constructor( renderer, nodes, info ) {
+	constructor( renderer ) {
 
 		/**
 		 * A reference to the main renderer.
@@ -21,20 +19,6 @@ class Animation {
 		 * @type {Renderer}
 		 */
 		this.renderer = renderer;
-
-		/**
-		 * Renderer component for managing nodes related logic.
-		 *
-		 * @type {NodeManager}
-		 */
-		this.nodes = nodes;
-
-		/**
-		 * Renderer component for managing metrics and monitoring data.
-		 *
-		 * @type {Info}
-		 */
-		this.info = info;
 
 		/**
 		 * A reference to the context from `requestAnimationFrame()` can
@@ -96,6 +80,8 @@ class Animation {
 	 * Stops the internal animation loop.
 	 */
 	stop() {
+
+		if ( this._requestId === null ) return;
 
 		if ( this.renderer._inspector.isRunning ) this.renderer._inspector.finish();
 
