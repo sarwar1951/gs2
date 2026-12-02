@@ -1,5 +1,5 @@
 import { RenderTarget, Vector2, Node, QuadMesh, NodeMaterial, RendererUtils, MathUtils, RGBFormat, RedFormat, UnsignedInt101111Type, UnsignedByteType } from 'three/webgpu';
-import { clamp, normalize, reference, Fn, NodeUpdateType, uniform, vec4, passTexture, uv, getViewPosition, screenCoordinate, float, sub, fract, dot, vec2, rand, vec3, Loop, mul, PI, cos, sin, uint, cross, acos, sign, pow, luminance, If, max, abs, Break, sqrt, HALF_PI, div, ceil, shiftRight, convertToTexture, bool, getNormalFromDepth, countOneBits, interleavedGradientNoise, outputStruct, context, isBackgroundDepth, min, projectionDepth, textureSize, depthToViewZ } from 'three/tsl';
+import { clamp, normalize, reference, Fn, NodeUpdateType, uniform, vec4, passTexture, uv, getViewPosition, screenCoordinate, float, sub, fract, dot, vec2, rand, vec3, Loop, mul, PI, cos, sin, uint, cross, atan, sign, pow, luminance, If, max, abs, Break, Continue, sqrt, HALF_PI, div, ceil, shiftRight, convertToTexture, bool, getNormalFromDepth, countOneBits, interleavedGradientNoise, outputStruct, context, isBackgroundDepth, min, projectionDepth, textureSize, depthToViewZ, uvec4 } from 'three/tsl';
 
 const _quadMesh = /*@__PURE__*/ new QuadMesh();
 const _size = /*@__PURE__*/ new Vector2();
@@ -132,9 +132,9 @@ class SSGINode extends Node {
 		 * Intensity of the indirect diffuse light. Should be in the range `[0, 100]`.
 		 *
 		 * @type {UniformNode<float>}
-		 * @default 10
+		 * @default 1
 		 */
-		this.giIntensity = uniform( 10, 'float' );
+		this.giIntensity = uniform( 1, 'float' );
 
 		/**
 		 * Effective sampling radius in world space. AO and GI can only have influence within that radius.
@@ -443,6 +443,14 @@ class SSGINode extends Node {
 		const MAX_RAY = uint( 32 );
 		const globalOccludedBitfield = uint( 0 );
 
+		// The 32 sectors of a slice share one weight per group of 4.
+
+		const SECTOR_GROUPS = 8;
+		const groupMasksA = uvec4( 0x0000000F, 0x000000F0, 0x00000F00, 0x0000F000 );
+		const groupMasksB = uvec4( 0x000F0000, 0x00F00000, 0x0F000000, 0xF0000000 );
+
+		const sectorWeight = ( bitfield, weightsA, weightsB ) => dot( vec4( countOneBits( uvec4( bitfield ).bitAnd( groupMasksA ) ) ), weightsA ).add( dot( vec4( countOneBits( uvec4( bitfield ).bitAnd( groupMasksB ) ) ), weightsB ) );
+
 		const sampleDepth = ( uv ) => projectionDepth( this.depthNode.sample( uv ).r, this._cameraNear, this._cameraFar );
 		const sampleNormal = ( uv ) => ( this.normalNode !== null ) ? this.normalNode.sample( uv ).rgb.normalize() : getNormalFromDepth( uv, this.depthNode.value, this._cameraProjectionMatrixInverse );
 		const sampleBeauty = ( uv ) => this.beautyNode.sample( uv );
@@ -467,7 +475,7 @@ class SSGINode extends Node {
 
 		}, { value: 'vec2', return: 'vec2' } );
 
-		const horizonSampling = Fn( ( [ directionIsRight, stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, viewNormal, n ] ) => {
+		const horizonSampling = Fn( ( [ directionIsRight, stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, horizonOffset, n, weightsA, weightsB ] ) => {
 
 			const STEP_COUNT = this.stepCount.toConst();
 			const EXP_FACTOR = this.expFactor.toConst();
@@ -498,7 +506,7 @@ class SSGINode extends Node {
 
 				let frontBackHorizon = vec2( dot( pixelToSample, viewDir ), dot( pixelToSampleBackface, viewDir ) );
 				frontBackHorizon = GTAOFastAcos( clamp( frontBackHorizon, - 1, 1 ) );
-				frontBackHorizon = clamp( div( mul( samplingDirection, frontBackHorizon.negate() ).sub( n.sub( HALF_PI ) ), PI ) ); // Port note: subtract half pi instead of adding it
+				frontBackHorizon = clamp( div( mul( samplingDirection, horizonOffset.sub( frontBackHorizon ) ).sub( n.sub( HALF_PI ) ), PI ) ); // Port note: subtract half pi instead of adding it
 				frontBackHorizon = directionIsRight.select( frontBackHorizon.yx, frontBackHorizon.xy ); // Front/Back get inverted depending on angle
 
 				// inline ComputeOccludedBitfield() for easier debugging
@@ -513,33 +521,19 @@ class SSGINode extends Node {
 				currentOccludedBitfield = currentOccludedBitfield.bitAnd( globalOccludedBitfield.bitNot() );
 
 				globalOccludedBitfield.assign( globalOccludedBitfield.bitOr( currentOccludedBitfield ) );
-				const numOccludedZones = countOneBits( currentOccludedBitfield );
-
 				//
 
-				If( numOccludedZones.greaterThan( 0 ), () => { // If a ray hit the sample, that sample is visible from shading point
+				If( currentOccludedBitfield.notEqual( uint( 0 ) ), () => { // If a ray hit the sample, that sample is visible from shading point
 
 					const lightColor = sampleBeauty( sampleUV ).rgb;
 
 					If( luminance( lightColor ).greaterThan( 0.001 ), () => { // Continue if there is light at that location (intensity > 0)
 
-						const lightDirectionVS = normalize( pixelToSample );
-						const normalDotLightDirection = clamp( dot( viewNormal, lightDirectionVS ) );
+						// Lambertian radiance is independent of angle. Scale backface radiance separately.
 
-						If( normalDotLightDirection.greaterThan( 0.001 ), () => { // Continue if light is facing surface normal
+						const facing = dot( sampleNormal( sampleUV ), pixelToSample ).lessThan( 0 ).select( float( 1 ), BACKFACE_LIGHTING );
 
-							const lightNormalVS = sampleNormal( sampleUV );
-
-							// Intensity of outgoing light in the direction of the shading point
-
-							let lightNormalDotLightDirection = dot( lightNormalVS, lightDirectionVS.negate() );
-
-							const d = sign( lightNormalDotLightDirection ).lessThan( 0 ).select( abs( lightNormalDotLightDirection ).mul( BACKFACE_LIGHTING ), abs( lightNormalDotLightDirection ) );
-							lightNormalDotLightDirection = BACKFACE_LIGHTING.greaterThan( 0 ).and( dot( lightNormalVS, viewDir ).greaterThan( 0 ) ).select( d, clamp( lightNormalDotLightDirection ) );
-
-							color.rgb.addAssign( float( numOccludedZones ).div( float( MAX_RAY ) ).mul( lightColor ).mul( normalDotLightDirection ).mul( lightNormalDotLightDirection ) );
-
-						} );
+						color.addAssign( lightColor.mul( sectorWeight( currentOccludedBitfield, weightsA, weightsB ) ).mul( facing ) );
 
 					} );
 
@@ -592,6 +586,15 @@ class SSGINode extends Node {
 			const viewNormal = sampleNormal( normalUV ).toVar();
 			const viewDir = normalize( viewPosition.xyz.negate() ).toVar();
 
+			// Measure the slice angles from the view axis closer to the receiver normal.
+			// For a back-facing normal, move each sampled half-slice by PI toward that axis.
+
+			const normalDotView = dot( viewNormal, viewDir ).toConst();
+			const backFacing = normalDotView.lessThan( 0 ).toConst();
+			const horizonOffset = backFacing.select( PI, float( 0 ) ).toConst();
+			const tangentSign = backFacing.select( float( 1 ), float( - 1 ) ).toConst();
+			const projectedCos = abs( normalDotView ).toConst();
+
 			//
 
 			const noiseOffset = spatialOffsets( screenCoordinate );
@@ -599,13 +602,13 @@ class SSGINode extends Node {
 			const noiseJitterIdx = this._temporalDirection.mul( 0.02 ); // Port: Add noiseJitterIdx here for slightly better noise convergence with TRAA (see #31890 for more details)
 			const initialRayStep = fract( noiseOffset.add( this._temporalOffset ) ).add( rand( uvNode.add( noiseJitterIdx ) ).mul( 2 ).sub( 1 ) ); // SSRT3 jitter: ( rand * 2 - 1 ) in [ - 1, 1 )
 
-			const ao = float( 0 );
+			const coverage = float( 0 );
+			const weightSum = float( 0 );
 			const color = vec3( 0 );
 
 			const ROTATION_COUNT = this.sliceCount.toConst();
 			const STEP_COUNT = this.stepCount.toConst();
 			const AO_INTENSITY = this.aoIntensity.toConst();
-			const GI_INTENSITY = this.giIntensity.toConst();
 			const RADIUS = this.radius.toConst();
 
 			const stepRadius = float( 0 ).toVar();
@@ -633,26 +636,56 @@ class SSGINode extends Node {
 
 				const planeNormal = normalize( cross( sliceDir, viewDir ) ).toConst();
 				const tangent = cross( viewDir, planeNormal ).toConst();
-				const projectedNormal = viewNormal.sub( planeNormal.mul( dot( viewNormal, planeNormal ) ) ).toConst();
-				const projectedNormalNormalized = normalize( projectedNormal ).toConst();
+				const projectedSin = dot( viewNormal, tangent ).mul( tangentSign ).toConst();
 
-				const cos_n = clamp( dot( projectedNormalNormalized, viewDir ), - 1, 1 ).toConst();
-				const n = sign( dot( projectedNormal, tangent ) ).negate().mul( acos( cos_n ) ).toConst();
+				If( projectedCos.equal( 0 ).and( projectedSin.equal( 0 ) ), () => {
+
+					Continue();
+
+				} );
+
+				const n = projectedCos.equal( 0 ).select( sign( projectedSin ).mul( HALF_PI ), atan( projectedSin, projectedCos ) ).toConst();
+
+				// The weight of a sector is the integral of cos( theta ) * abs( sin( theta + n ) ) over its angles theta to the
+				// projected normal. The cosine is the projected area, the sine the solid angle of the slice (see GTAO and HBIL).
+
+				// The projected components include the slice weight, so the integrals already include it.
+
+				const integrals = [];
+
+				for ( let j = 0; j <= SECTOR_GROUPS; j ++ ) {
+
+					const theta = ( j / SECTOR_GROUPS - 0.5 ) * Math.PI;
+					const h = n.add( theta );
+
+					const cosTerm = projectedCos.mul( ( 1 - Math.cos( 2 * theta ) ) * 0.25 );
+					const sinTerm = projectedSin.mul( h.mul( 0.5 ).add( Math.sin( 2 * theta ) * 0.25 ) );
+
+					integrals.push( sign( h ).mul( cosTerm.add( sinTerm ) ).toConst() );
+
+				}
+
+				const groupWeights = integrals.slice( 1 ).map( ( integral, j ) => integral.sub( integrals[ j ] ).mul( SECTOR_GROUPS / 32 ) );
+				const weightsA = vec4( ...groupWeights.slice( 0, 4 ) ).toConst();
+				const weightsB = vec4( ...groupWeights.slice( 4 ) ).toConst();
 
 				globalOccludedBitfield.assign( 0 );
 
-				color.addAssign( horizonSampling( bool( true ), stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, viewNormal, n ) );
-				color.addAssign( horizonSampling( bool( false ), stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, viewNormal, n ) );
+				color.addAssign( horizonSampling( bool( true ), stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, horizonOffset, n, weightsA, weightsB ) );
+				color.addAssign( horizonSampling( bool( false ), stepRadius, radiusVS, viewPosition, slideDirTexelSize, initialRayStep, uvNode, viewDir, horizonOffset, n, weightsA, weightsB ) );
 
-				ao.addAssign( float( countOneBits( globalOccludedBitfield ) ).div( float( MAX_RAY ) ) );
+				coverage.addAssign( sectorWeight( globalOccludedBitfield, weightsA, weightsB ) );
+				weightSum.addAssign( integrals[ SECTOR_GROUPS ].sub( integrals[ 0 ] ) );
 
 			} );
 
-			ao.divAssign( float( ROTATION_COUNT ) );
-			ao.assign( pow( ao.clamp().oneMinus(), AO_INTENSITY ).clamp() );
+			const normalization = max( weightSum, 1e-4 ).toVar();
 
-			color.divAssign( float( ROTATION_COUNT ) );
-			color.mulAssign( GI_INTENSITY );
+			color.divAssign( normalization );
+			color.mulAssign( this.giIntensity );
+
+			const visibility = coverage.div( normalization ).oneMinus().clamp();
+			const ao = AO_INTENSITY.equal( 0 ).select( float( 1 ), pow( visibility, AO_INTENSITY ) );
 
 			// scale color based on luminance
 
